@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sttw"
+version = "0.1.0"
+description = "STT Writer: press a hotkey, speak, and the transcription is pasted where your cursor is."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.24",
+    "PySide6-Essentials>=6.6",
+    "python-xlib>=0.33",
+    "evdev>=1.6",
+    "tomli>=2.0; python_version < '3.11'",
+    "tomli-w>=1.0",
+]
+
+[project.optional-dependencies]
+sounddevice = ["sounddevice>=0.4"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+sttw = "sttw.cli:main"
+
+# Built-in STT engines. Third-party packages can register more engines under the
+# same entry-point group; see README "Adding a new engine".
+[project.entry-points."sttw.engines"]
+"speaches" = "sttw.engines.speaches:SpeachesEngine"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sttw"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

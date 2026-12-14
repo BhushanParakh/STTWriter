@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    echo ""
+    echo "STT Writer installed. As your normal user (not root), run once:"
+    echo "    sttw setup            # checks speaches, sets <Super>space, enables autostart"
+    echo "    sttw doctor           # checks everything"
+    echo ""
+fi
+exit 0

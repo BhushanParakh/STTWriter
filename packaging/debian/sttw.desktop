@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=STT Writer
+GenericName=Dictation
+Comment=Start or stop dictation (speech to text into the focused window)
+Exec=/usr/bin/sttw toggle
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=speech;dictation;voice;transcribe;stt;
