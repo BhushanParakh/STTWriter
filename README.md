@@ -10,13 +10,15 @@ your voice, and the transcription appears live in a bubble beneath it.
   `Systran/faster-distil-whisper-large-v3`.
 - **Pluggable engines:** the speaches client sits behind a small interface, so another
   backend can be added (see [Adding a new engine](#adding-a-new-engine)).
+- **Optional cleanup:** a tiny local LLM can fix punctuation and casing and drop fillers
+  before the text is pasted. Off by default (see [Transcript cleanup](#transcript-cleanup-optional)).
 - **Modes:** toggle, toggle with auto-stop on silence, or push-to-talk.
 - **Desktop:** X11 and Wayland (GNOME first).
 
 ## Install
 
 ```bash
-sudo apt install ./dist/sttw_0.2.0_amd64.deb
+sudo apt install ./dist/sttw_0.3.0_amd64.deb
 sttw setup          # as your user: checks speaches, sets <Super>space, enables autostart
 sttw service install --with-speaches   # optional: run speaches in Docker for you (see below)
 sttw doctor         # verifies audio, speaches + model, paste method, hotkey, daemon
@@ -61,6 +63,47 @@ with `sttw config set engines.speaches.<key> <value>`; the running daemon picks 
 | `language` | `""` | ISO code such as `en`. Empty lets Whisper detect the language. |
 | `timeout` | `30` | Seconds per request. |
 
+### Transcript cleanup (optional)
+
+With cleanup on, the final transcript goes through **S1-mini** by **Superwhisper**, a 0.6B
+model that only does this job: it adds punctuation and casing, removes fillers and false
+starts, and writes out numbers and dates. It is off by default.
+
+```bash
+sttw cleanup on            # NVIDIA GPU if there is one, otherwise the CPU
+sttw cleanup on --cpu      # keep it off the GPU
+sttw cleanup test "um so i think we should uh meet at three pm"
+sttw cleanup status
+sttw cleanup off           # also stops the container, freeing its memory
+```
+
+`sttw cleanup on` runs the model with llama.cpp in a container named `sttw-cleanup`,
+published on 127.0.0.1 only. Run it again with or without `--cpu` to switch device.
+
+| Measured on an RTX 2050 / Core Ultra 7 165H | 20 words | 100 words | Memory |
+|---|---|---|---|
+| GPU | 0.13 s | 0.7 s | about 700 MiB VRAM |
+| CPU | 0.4 s | 2.0 s | about 1 GB RAM |
+
+The GPU also has to hold the Whisper model (about 2 GB). If other programs fill the VRAM,
+use `--cpu` or stop them. `docker pause` does not release a container's VRAM; `docker stop` does.
+
+| Key (`sttw config set cleanup.<key>`) | Default | |
+|---|---|---|
+| `styling` | `semi-formal` | `casual`, `semi-casual`, `semi-formal` or `formal`. |
+| `timeout` | `8` | Seconds to wait before inserting the raw text instead. |
+| `max_words` | `200` | Longer dictations are inserted without cleanup. |
+| `url` | `http://localhost:8011` | Set by `sttw cleanup on`; `--url` uses your own server running S1-mini. |
+
+- If cleanup fails, times out or returns something implausible, the raw transcript is inserted.
+- Spoken corrections are resolved ("this Saturday? No, Sunday." becomes "this Sunday?"). This is
+  a judgement call, so a short real answer such as "Tea? No, coffee." is also treated as one.
+- The model only sees text, so it can't recover words Whisper misheard, and it can
+  occasionally change wording. The live preview always shows the raw transcript.
+- English only; leave it off when dictating in other languages.
+- The [S1-mini licence](https://huggingface.co/superwhisper/s1-mini/blob/main/LICENSE) is
+  Apache 2.0 plus a term requiring its name to be kept.
+
 The default hotkey `<Super>space` is GNOME's "switch input source" shortcut. `sttw setup`
 offers to remove it from there. Use `sttw hotkey remove --restore` to give it back.
 
@@ -84,6 +127,7 @@ make deb                            # build dist/sttw_<ver>_<arch>.deb
 | `sttw hotkey set '<Control><Alt>d' [--steal]` | Change the shortcut (GNOME accelerator syntax). |
 | `sttw hotkey set '<Super>space' --backend gnome\|x11\|evdev` | Choose a hotkey backend (see below). |
 | `sttw model list` / `use <model-id>` | Show the models on the speaches server and pick one. |
+| `sttw cleanup on [--cpu]` / `off` / `status` / `test <text>` | Manage the optional LLM cleanup. |
 | `sttw config show` / `get` / `set <key> <value>` / `reset <key>` / `edit` | Change settings. The running daemon reloads automatically. |
 | `sttw service install [--with-speaches]` / `uninstall` / `restart` / `status` | Manage the systemd user service; `--with-speaches` also sets up the speaches container. |
 | `sttw transcribe file.wav [--live]` | Transcribe a 16-bit WAV file. `--live` simulates dictation with partial results. |
@@ -146,6 +190,7 @@ sttw config set ui.width 720                     # text bubble width in px
 |---|---|
 | `sttw/engines/` | The engine interface (`base.py`), registry, and the speaches client (`speaches.py`). |
 | `sttw/core/session.py` | Session state machine: VAD segmentation, partial results, auto-stop, cancel. No UI or desktop code. |
+| `sttw/cleanup.py`, `sttw/cleanup_docker.py` | The optional LLM cleanup client and its container. |
 | `sttw/audio/` | Mic capture (`parec`, `pw-record`, optional `sounddevice`) and an energy VAD that splits segments. |
 | `sttw/inject/` | Keystroke senders (X11 XTest, uinput, ydotool) and the clipboard paste flow. |
 | `sttw/hotkey/` | GNOME custom-shortcut management and the evdev listener. |

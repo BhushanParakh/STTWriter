@@ -37,7 +37,7 @@ for lib in Quick Qml QmlModels QmlMeta QmlWorkerScript Designer DesignerComponen
     rm -f "$SP"/PySide6/Qt/lib/libQt6${lib}.so* "$SP"/PySide6/Qt${lib}.*.so "$SP"/PySide6/Qt${lib}.pyi
 done
 # Sanity check: the trimmed venv must still import everything the daemon needs.
-"$STAGE/opt/sttw/bin/python" -c "import sttw.daemon, sttw.ui.overlay, sttw.inject.paste, PySide6.QtNetwork, sttw.engines.speaches, Xlib, evdev"
+"$STAGE/opt/sttw/bin/python" -c "import sttw.daemon, sttw.ui.overlay, sttw.inject.paste, PySide6.QtNetwork, sttw.engines.speaches, sttw.cleanup, sttw.cleanup_docker, Xlib, evdev"
 
 echo ">> laying out package"
 install -d "$STAGE/usr/bin" "$STAGE/usr/lib/systemd/user" "$STAGE/usr/share/applications" \

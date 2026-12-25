@@ -15,6 +15,7 @@ else:  # pragma: no cover
     import tomli as tomllib
 
 from sttw import paths
+from sttw.cleanup import STYLES
 
 MODES = ("toggle", "toggle_vad", "push_to_talk")
 HOTKEY_BACKENDS = ("gnome", "x11", "evdev")
@@ -48,6 +49,15 @@ DEFAULTS: dict[str, Any] = {
         "partial_interval": 0.8,  # seconds between live-transcription refreshes (one HTTP call each)
         "segment_pause": 0.6,  # pause (s) that commits the current segment
         "max_segment": 20.0,  # force a segment commit after this many seconds
+    },
+    # Optional LLM pass over the final transcript; see `sttw cleanup on`.
+    "cleanup": {
+        "enabled": False,
+        "url": "http://localhost:8011",
+        "model": "s1-mini",
+        "styling": "semi-formal",  # casual | semi-casual | semi-formal | formal
+        "timeout": 8.0,  # seconds; after that the raw transcript is inserted
+        "max_words": 200,  # longer dictations are inserted without cleanup
     },
     "inject": {
         "backend": "auto",  # auto | x11 | wayland | clipboard
@@ -141,6 +151,8 @@ def validate(cfg: dict[str, Any]) -> None:
         raise ConfigError(f"general.mode must be one of {MODES}, got {mode!r}")
     if cfg["hotkey"]["backend"] not in HOTKEY_BACKENDS:
         raise ConfigError(f"hotkey.backend must be one of {HOTKEY_BACKENDS}")
+    if cfg["cleanup"]["styling"] not in STYLES:
+        raise ConfigError(f"cleanup.styling must be one of {STYLES}")
 
 
 def get(cfg: dict[str, Any], dotted: str) -> Any:

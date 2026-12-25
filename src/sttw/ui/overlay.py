@@ -26,7 +26,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-STATE_TEXT = {"loading": "Loading…", "listening": "Listening", "finalizing": "Finishing…"}
+STATE_TEXT = {"loading": "Loading…", "listening": "Listening", "finalizing": "Finishing…",
+              "cleaning": "Polishing…"}
+BUSY_STATES = ("finalizing", "cleaning", "loading")
 PLACEHOLDER = "Speak now…"
 MAX_CHARS = 320  # only the tail of a long transcript is shown
 RADIUS = 22  # bubble corner radius
@@ -84,7 +86,7 @@ class Blob(QWidget):
         dt = min(0.05, now - self._last)
         self._last = now
         self._shown += (self._level - self._shown) * min(1.0, dt * 18)
-        self._t += dt * float(self.cfg["speed"]) * (2.4 if self.state in ("finalizing", "loading") else 1.0)
+        self._t += dt * float(self.cfg["speed"]) * (2.4 if self.state in BUSY_STATES else 1.0)
         self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802
@@ -96,7 +98,7 @@ class Blob(QWidget):
         t = self._t
         colors = list(cfg["colors"])[:3] or ["#ffffff"]
         level = min(1.0, self._shown * float(cfg["gain"]))
-        if self.state in ("finalizing", "loading"):
+        if self.state in BUSY_STATES:
             level = 0.12 + 0.08 * math.sin(t * 3)
         elif self.state == "error":
             level, colors = 0.08, list(ERROR_COLORS)
@@ -272,7 +274,7 @@ class Overlay(QWidget):
     def set_state(self, state: str) -> None:
         self.blob.state = state
         self.status.setText(STATE_TEXT.get(state, state))
-        self.done_btn.setVisible(state not in ("finalizing", "error"))
+        self.done_btn.setVisible(state not in ("finalizing", "cleaning", "error"))
 
     def set_level(self, level: float) -> None:
         self.blob.set_level(level)

@@ -345,6 +345,62 @@ def _setup_speaches(args) -> int:
     return 0
 
 
+def cmd_cleanup(args) -> int:
+    """Turn the optional LLM transcript cleanup on or off, or try it."""
+    import time
+
+    from sttw import cleanup_docker as cd
+    from sttw.cleanup import Cleaner, CleanupError
+    from sttw.docker import DockerSetupError, has_nvidia_gpu, wait_healthy
+
+    c = config.load()["cleanup"]
+    if args.action == "on":
+        if args.url:
+            url = args.url.rstrip("/")  # the user runs the server; leave Docker alone
+        else:
+            gpu = not args.cpu and has_nvidia_gpu()
+            if not gpu and not args.cpu:
+                print("no NVIDIA GPU found; using the CPU")
+            try:
+                port = cd.start(args.port, gpu, c["model"])
+                url = f"http://localhost:{port}"
+                print("waiting for the model (the first run downloads about 460 MB)…")
+                wait_healthy(url, cd.CONTAINER, timeout=900)
+            except (DockerSetupError, OSError) as exc:
+                hint = "; try `sttw cleanup on --cpu`" if gpu else ""
+                return _err(f"cleanup setup failed: {exc}{hint}")
+        config.set_value("cleanup.url", url)
+        config.set_value("cleanup.enabled", "true")
+        print("cleanup on")
+        _notify_daemon()
+    elif args.action == "off":
+        config.set_value("cleanup.enabled", "false")
+        print("cleanup off")
+        _notify_daemon()
+        try:
+            if cd.stop():
+                print(f"stopped container {cd.CONTAINER!r}")
+        except OSError:
+            pass  # docker isn't installed: nothing to stop
+    elif args.action == "status":
+        print(f"cleanup {'on' if c['enabled'] else 'off'}  {c['url']}  model={c['model']}  styling={c['styling']}")
+        try:
+            image = cd.current_image()
+        except OSError:
+            image = ""
+        if image:
+            print(f"container {cd.CONTAINER}: {'GPU' if 'cuda' in image else 'CPU'} ({image})")
+    else:  # test
+        t0 = time.monotonic()
+        try:
+            out = Cleaner(c).request(args.text)
+        except CleanupError as exc:
+            return _err(f"{exc}; is it running? `sttw cleanup on`")
+        print(f"[{time.monotonic() - t0:.2f}s]", file=sys.stderr)
+        print(out)
+    return 0
+
+
 def cmd_service(args) -> int:
     from sttw import service
 
@@ -403,6 +459,14 @@ def cmd_doctor(_args) -> int:
             line("engine", True, name)
         except KeyError as exc:
             line("engine", False, str(exc))
+    if cfg["cleanup"]["enabled"]:
+        from sttw.cleanup import Cleaner, CleanupError
+
+        try:
+            Cleaner(cfg["cleanup"]).request("hello there")
+            line("cleanup", True, f"{cfg['cleanup']['model']} at {cfg['cleanup']['url']}")
+        except CleanupError as exc:
+            line("cleanup", False, f"{exc} — `sttw cleanup on`")
     try:
         sender = create_key_sender(cfg["inject"]["backend"])
         line("paste keys", True, sender.name if sender else "clipboard only")
@@ -514,6 +578,18 @@ def build_parser() -> argparse.ArgumentParser:
     m = ms.add_parser("use")
     m.add_argument("name", help="model id from `sttw model list`")
     s.set_defaults(func=cmd_model)
+
+    s = sub.add_parser("cleanup", help="optional LLM cleanup of transcripts (off by default)")
+    us = s.add_subparsers(dest="action", required=True)
+    u = us.add_parser("on", help="start the model in Docker (GPU if available) and enable cleanup")
+    u.add_argument("--cpu", action="store_true", help="run the model on the CPU instead of the GPU")
+    u.add_argument("--port", type=int, default=8011, help="host port for a new container (default 8011)")
+    u.add_argument("--url", help="use a server you run yourself instead of the Docker container")
+    us.add_parser("off", help="disable cleanup and stop its container")
+    us.add_parser("status")
+    u = us.add_parser("test", help='e.g. `sttw cleanup test "um so i think we should go"`')
+    u.add_argument("text")
+    s.set_defaults(func=cmd_cleanup)
 
     s = sub.add_parser("transcribe", help="transcribe a 16-bit WAV file")
     s.add_argument("wav")

@@ -55,6 +55,7 @@ def run(verbose: bool = False) -> int:
     from sttw import engines
     from sttw.audio.sources import create_source
     from sttw.audio.vad import create_vad
+    from sttw.cleanup import Cleaner
     from sttw.core.session import DictationSession, SessionCallbacks, SessionOptions
     from sttw.inject.paste import Paster
     from sttw.ui.overlay import Overlay
@@ -80,6 +81,7 @@ def run(verbose: bool = False) -> int:
         hotkey_press = Signal()
         hotkey_release = Signal()
         engine_failed = Signal(str)
+        cleanup_failed = Signal(str)
 
     class Daemon:
         def __init__(self) -> None:
@@ -90,6 +92,7 @@ def run(verbose: bool = False) -> int:
             self.engine: engines.SttEngine | None = None
             self.engine_ready = threading.Event()
             self.engine_error = ""
+            self.cleaner: Cleaner | None = None  # None when cleanup is off
             self.listener = None  # evdev / x11 hotkey thread
             self.key_watcher = None  # X11 key-state poller for the GNOME backend
             self._trigger_held = False
@@ -112,8 +115,10 @@ def run(verbose: bool = False) -> int:
             b.hotkey_press.connect(self._on_hotkey_press)
             b.hotkey_release.connect(self._on_hotkey_release)
             b.engine_failed.connect(lambda msg: notify(f"Could not load the speech model: {msg}"))
+            b.cleanup_failed.connect(lambda msg: notify(f"Transcript cleanup isn't working, inserting raw text: {msg}"))
 
             self._load_engine()
+            self._load_cleaner()
             self._setup_hotkey()
 
         # -- engine --------------------------------------------------------
@@ -148,6 +153,24 @@ def run(verbose: bool = False) -> int:
                     self.bridge.engine_failed.emit(str(exc))
 
             threading.Thread(target=load, name="sttw-engine-load", daemon=True).start()
+
+        def _load_cleaner(self) -> None:
+            """(Re)create the optional cleanup client and warm its model up."""
+            c = self.cfg["cleanup"]
+            self.cleaner = cleaner = Cleaner(c) if c["enabled"] else None
+            if cleaner is None:
+                return
+
+            def load() -> None:
+                try:
+                    cleaner.load()
+                    log.info("transcript cleanup ready (%s)", cleaner.model)
+                except Exception as exc:
+                    log.warning("cleanup warm-up failed: %s", exc)
+                    if self.cleaner is cleaner:  # not disabled or replaced meanwhile
+                        self.bridge.cleanup_failed.emit(str(exc))
+
+            threading.Thread(target=load, name="sttw-cleanup-load", daemon=True).start()
 
         # -- hotkey --------------------------------------------------------
         # Every backend ends up calling _on_hotkey_press / _on_hotkey_release exactly
@@ -269,7 +292,7 @@ def run(verbose: bool = False) -> int:
                     self._start_when_idle = True
                 else:
                     self.start()
-            elif self.session and self.state == "finalizing":
+            elif self.session and self.state in ("finalizing", "cleaning"):
                 self._start_when_idle = True  # pressed again while inserting: queue a new one
             else:
                 self.toggle()
@@ -314,7 +337,8 @@ def run(verbose: bool = False) -> int:
                 on_state=b.state.emit, on_level=b.level.emit, on_partial=b.partial.emit,
                 on_final=b.final.emit, on_error=b.error.emit, on_done=b.done.emit,
             )
-            self.session = DictationSession(self.engine, self.engine_ready, source, vad, opts, cbs)
+            self.session = DictationSession(self.engine, self.engine_ready, source, vad, opts, cbs,
+                                            cleaner=self.cleaner)
             hint = {"toggle": "press hotkey to insert", "toggle_vad": "pause to insert",
                     "push_to_talk": "release to insert"}[mode]
             self.overlay.begin(hint)
@@ -363,7 +387,8 @@ def run(verbose: bool = False) -> int:
             return {
                 "ok": True, "state": self.state, "mode": self.cfg["general"]["mode"],
                 "engine": e["name"], "engine_ready": self.engine_ready.is_set(),
-                "engine_error": self.engine_error, "hotkey_backend": self.cfg["hotkey"]["backend"],
+                "engine_error": self.engine_error, "cleanup": "on" if self.cleaner else "off",
+                "hotkey_backend": self.cfg["hotkey"]["backend"],
                 "pid": os.getpid(), "session_type": session_type(),
                 "qt_platform": QApplication.platformName(),
             }
@@ -374,11 +399,14 @@ def run(verbose: bool = False) -> int:
             except Exception as exc:
                 return {"ok": False, "error": f"invalid config: {exc}"}
             old_engine_key = self._engine_key(self.cfg)
+            old_cleanup = self.cfg["cleanup"]
             self.cfg = new
             self.overlay.cfg = new["ui"]
             self.paster.close()
             self.paster = Paster(new, notify)
             self._setup_hotkey()
+            if new["cleanup"] != old_cleanup:
+                self._load_cleaner()
             if self._engine_key(new) != old_engine_key or (self.engine_error and not self.engine_ready.is_set()):
                 if self.session:
                     return {"ok": False, "error": "busy; engine change applies after this session"}

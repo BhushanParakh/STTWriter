@@ -26,6 +26,10 @@ class Source(Protocol):
     def stop(self) -> None: ...
 
 
+class TextCleaner(Protocol):
+    def clean(self, text: str) -> str: ...  # must not raise; returns `text` on failure
+
+
 @dataclass
 class SessionOptions:
     auto_stop: bool = True  # stop after `silence_timeout` of silence following speech
@@ -39,7 +43,7 @@ class SessionOptions:
 
 @dataclass
 class SessionCallbacks:
-    on_state: Callable[[str], None] = lambda state: None  # loading|listening|finalizing
+    on_state: Callable[[str], None] = lambda state: None  # loading|listening|finalizing|cleaning
     on_level: Callable[[float], None] = lambda level: None  # 0..1 mic level
     on_partial: Callable[[str], None] = lambda text: None
     on_final: Callable[[str], None] = lambda text: None  # not called when cancelled
@@ -56,6 +60,7 @@ class DictationSession(threading.Thread):
         vad: Vad,
         options: SessionOptions,
         callbacks: SessionCallbacks,
+        cleaner: TextCleaner | None = None,
     ):
         super().__init__(name="sttw-session", daemon=True)
         self.engine = engine
@@ -64,6 +69,7 @@ class DictationSession(threading.Thread):
         self.vad = vad
         self.opts = options
         self.cb = callbacks
+        self.cleaner = cleaner
         self._audio: queue.Queue[np.ndarray] = queue.Queue()
         self._stop_event = threading.Event()
         self._cancelled = False
@@ -107,6 +113,12 @@ class DictationSession(threading.Thread):
             self.source.stop()
         if self._cancelled:
             return
+        if self.cleaner and text:
+            self.cb.on_partial(text)  # show the complete raw text while it's being cleaned
+            self.cb.on_state("cleaning")
+            text = self.cleaner.clean(text)
+            if self._cancelled:  # cancelled while waiting for the model
+                return
         self.cb.on_final(text)
 
     def _listen(self) -> str:
