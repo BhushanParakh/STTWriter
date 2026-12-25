@@ -206,7 +206,7 @@ def stub_speaches():
     import json
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
-    seen = {"models": ["test-model"]}
+    seen = {"models": ["test-model"], "transcription_posts": 0}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -238,6 +238,10 @@ def stub_speaches():
             parts = {p.get_param("name", header="content-disposition"): p.get_payload(decode=True)
                      for p in msg.get_payload()}
             seen.update(path=self.path, parts=parts)
+            seen["transcription_posts"] += 1
+            if seen.get("fail_after") is not None and seen["transcription_posts"] > seen["fail_after"]:
+                self._json({"error": "transcription failed"}, code=503)
+                return
             self._json({"text": " hello world "})
 
     srv = HTTPServer(("127.0.0.1", 0), Handler)
@@ -273,6 +277,38 @@ def test_speaches_engine_errors(stub_speaches):
         SpeachesEngine(EngineSettings({"url": url, "model": "missing"})).load()
     with pytest.raises(SpeachesError, match="cannot reach"):
         SpeachesEngine(EngineSettings({"url": "http://127.0.0.1:9", "timeout": 2})).transcribe(SPEECH)
+
+
+@pytest.mark.parametrize("duration, fail, returncode", [(2, True, 1), (0.05, True, 1), (0.2, False, 0)])
+def test_live_transcribe_exits_after_engine_failure_or_success(stub_speaches, tmp_path, monkeypatch,
+                                                               duration, fail, returncode):
+    import subprocess
+    import sys
+    import wave
+
+    url, seen = stub_speaches
+    if fail:
+        seen["fail_after"] = 1  # model warm-up works; transcription fails
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    config.save_user({"engines": {"speaches": {"url": url, "model": "test-model"}},
+                      "engine": {"partial_interval": 0.0}})
+    wav = tmp_path / "speech.wav"
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SAMPLE_RATE)
+        samples = np.full(int(SAMPLE_RATE * duration), 8192, dtype="<i2")
+        w.writeframes(samples.tobytes())
+
+    result = subprocess.run([sys.executable, "-m", "sttw", "transcribe", str(wav), "--live"],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == returncode, result.stderr
+    assert seen["transcription_posts"] >= 2
+    if fail:
+        assert "HTTP 503" in result.stderr
+        assert not result.stdout.strip()
+    else:
+        assert result.stdout.strip() == "hello world"
 
 
 # ---------------------------------------------------------------- speaches docker setup
