@@ -63,11 +63,21 @@ DEFAULTS: dict[str, Any] = {
         ],
     },
     "ui": {
-        "width_fraction": 0.45,
+        "width": 620,  # text bubble width in px (capped to the screen)
         "bottom_margin": 64,
         "font_size": 13,
-        "opacity": 0.94,
+        "opacity": 0.88,  # text bubble background
         "force_xwayland": True,  # on Wayland, run the overlay through XWayland so it can be positioned
+        # The animated voice blob above the text.
+        "blob": {
+            "size": 60,  # diameter in px
+            "colors": ["#e66100", "#a51d2d", "#f8e45c"],  # cycled across the layers
+            "layers": 5,
+            "gain": 1.3,  # how strongly it reacts to the voice level
+            "wobble": 0.45,  # how much the outline ripples when loud (0-1)
+            "speed": 1.2,  # swirl speed
+            "glow": 0.75,  # halo strength (0-1)
+        },
     },
     # Per-engine options, handed to the engine as EngineSettings.options.
     "engines": {

@@ -1,8 +1,8 @@
 # STT Writer (`sttw`)
 
 Dictation for Linux. Press a global hotkey, speak, and the text is pasted wherever
-your cursor is. A small panel at the bottom of the screen shows the transcription live
-while you talk.
+your cursor is. While you talk, a glowing blob at the bottom of the screen moves with
+your voice, and the transcription appears live in a bubble beneath it.
 
 - **Transcription:** sent to a [speaches](https://github.com/speaches-ai/speaches)
   server on this machine (OpenAI-compatible Whisper API, e.g. the
@@ -16,7 +16,7 @@ while you talk.
 ## Install
 
 ```bash
-sudo apt install ./dist/sttw_0.1.0_amd64.deb
+sudo apt install ./dist/sttw_0.2.0_amd64.deb
 sttw setup          # as your user: checks speaches, sets <Super>space, enables autostart
 sttw service install --with-speaches   # optional: run speaches in Docker for you (see below)
 sttw doctor         # verifies audio, speaches + model, paste method, hotkey, daemon
@@ -121,6 +121,9 @@ sttw config set engine.partial_interval 1.5      # fewer live-preview requests
 sttw config set audio.device <pulse-source-name> # from `pactl list short sources`
 sttw config set inject.append_space false
 sttw config set inject.terminal_paste_keys ctrl+shift+v
+sttw config set ui.blob.colors '#22d3ff,#ff3fa4,#6a5cff'   # the blob's layer colours
+sttw config set ui.blob.size 72                  # also: layers, gain, wobble, speed, glow
+sttw config set ui.width 720                     # text bubble width in px
 ```
 
 ## How it works
@@ -146,7 +149,7 @@ sttw config set inject.terminal_paste_keys ctrl+shift+v
 | `sttw/audio/` | Mic capture (`parec`, `pw-record`, optional `sounddevice`) and an energy VAD that splits segments. |
 | `sttw/inject/` | Keystroke senders (X11 XTest, uinput, ydotool) and the clipboard paste flow. |
 | `sttw/hotkey/` | GNOME custom-shortcut management and the evdev listener. |
-| `sttw/ui/overlay.py` | The bottom-of-screen panel. |
+| `sttw/ui/overlay.py` | The popup: an animated voice blob above the live-transcript bubble. |
 | `sttw/daemon.py`, `sttw/cli.py` | The background process and the command line. |
 
 **Live text with non-streaming models.** Whisper transcribes whole utterances rather
