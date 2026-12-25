@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import subprocess
 from typing import Callable
+from urllib.parse import urlsplit
 
-from sttw.docker import ContainerSpec, Runner, check_docker, docker, ensure_container
+from sttw.docker import ContainerSpec, Runner, check_docker, docker, ensure_container, existing_port
 
 CONTAINER = "sttw-cleanup"
+PORT = 8080  # inside the container
 # Pinned: the llama.cpp build the model was tested with.
 BUILD = "b13681"
 IMAGE = "ghcr.io/ggml-org/llama.cpp"
@@ -20,11 +22,11 @@ def spec(gpu: bool, model: str = "s1-mini") -> ContainerSpec:
                # --reasoning-budget 0 is not equivalent and degrades the output.
                "--chat-template-kwargs", '{"enable_thinking":false}',
                # One request at a time and a small context keep VRAM use around 700 MiB.
-               "-c", "2048", "-np", "1", "--host", "0.0.0.0", "--port", "8080"]
+               "-c", "2048", "-np", "1", "--host", "0.0.0.0", "--port", str(PORT)]
     # More than 4 CPU threads doesn't help: generation is limited by memory bandwidth.
     command += ["-ngl", "99"] if gpu else ["-t", "4"]
     return ContainerSpec(
-        name=CONTAINER, image=f"{IMAGE}:server-{'cuda-' if gpu else ''}{BUILD}", port=8080,
+        name=CONTAINER, image=f"{IMAGE}:server-{'cuda-' if gpu else ''}{BUILD}", port=PORT,
         volume="sttw-cleanup-cache", mount="/root/.cache", gpu=gpu, command=tuple(command),
         pinned=True, cpu_flag="--cpu")
 
@@ -49,5 +51,29 @@ def start(port: int, gpu: bool, model: str = "s1-mini", log: Callable[[str], Non
 
 
 def stop(run: Runner = subprocess.run) -> bool:
-    """Stop the container, freeing its memory. It stays stopped across reboots."""
-    return docker(run, "stop", CONTAINER).returncode == 0
+    """Stop the container, freeing its memory. Returns whether it was running.
+
+    It stays stopped across reboots until `resume` or `start`.
+    """
+    try:
+        found = existing_port(run, CONTAINER, PORT)
+        return bool(found and found[0]) and docker(run, "stop", CONTAINER).returncode == 0
+    except OSError:
+        return False  # docker isn't installed
+
+
+def resume(url: str, run: Runner = subprocess.run) -> bool:
+    """Start the existing container again if ``url`` points at it (after `sttw quit`).
+
+    Never creates one: that can mean a large download, so it's left to `sttw cleanup on`.
+    """
+    try:
+        found = existing_port(run, CONTAINER, PORT)
+        if not found or found[0]:
+            return False
+        target = urlsplit(url)
+        if target.hostname not in ("localhost", "127.0.0.1") or target.port != found[1]:
+            return False  # the user runs their own server
+        return docker(run, "start", CONTAINER).returncode == 0
+    except (OSError, ValueError):
+        return False

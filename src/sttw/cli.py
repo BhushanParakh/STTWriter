@@ -48,6 +48,19 @@ def cmd_daemon(args) -> int:
     return daemon.run(verbose=args.verbose)
 
 
+def _stop_cleanup_container() -> None:
+    from sttw import cleanup_docker as cd
+
+    if cd.stop():
+        print(f"stopped container {cd.CONTAINER!r}")
+
+
+def cmd_quit(args) -> int:
+    rc = cmd_ipc(args)
+    _stop_cleanup_container()  # even if the daemon had already died
+    return rc
+
+
 def cmd_ipc(args) -> int:
     from sttw import ipc
 
@@ -377,11 +390,7 @@ def cmd_cleanup(args) -> int:
         config.set_value("cleanup.enabled", "false")
         print("cleanup off")
         _notify_daemon()
-        try:
-            if cd.stop():
-                print(f"stopped container {cd.CONTAINER!r}")
-        except OSError:
-            pass  # docker isn't installed: nothing to stop
+        _stop_cleanup_container()
     elif args.action == "status":
         print(f"cleanup {'on' if c['enabled'] else 'off'}  {c['url']}  model={c['model']}  styling={c['styling']}")
         try:
@@ -413,6 +422,7 @@ def cmd_service(args) -> int:
         print(f"service enabled and started ({where})")
     elif args.action == "uninstall":
         service.uninstall()
+        _stop_cleanup_container()
         print("service disabled")
     elif args.action == "restart":
         service.restart()
@@ -532,9 +542,9 @@ def build_parser() -> argparse.ArgumentParser:
                         ("toggle", "start dictation, or stop and insert"), ("start", "start dictation"),
                         ("stop", "stop and insert"), ("cancel", "stop and discard"),
                         ("status", "show daemon status"), ("reload", "re-read the config"),
-                        ("quit", "stop the daemon")]:
+                        ("quit", "stop the daemon and the cleanup container")]:
         s = sub.add_parser(name, help=help_)
-        s.set_defaults(func=cmd_ipc, command=name)
+        s.set_defaults(func=cmd_quit if name == "quit" else cmd_ipc, command=name)
 
     s = sub.add_parser("setup", help="first-run setup: check speaches, hotkey, autostart")
     s.add_argument("binding", nargs="?", default=None, help="GNOME accelerator, default <Super>space")

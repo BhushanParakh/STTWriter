@@ -79,6 +79,8 @@ sttw cleanup off           # also stops the container, freeing its memory
 
 `sttw cleanup on` runs the model with llama.cpp in a container named `sttw-cleanup`,
 published on 127.0.0.1 only. Run it again with or without `--cpu` to switch device.
+`sttw quit` and `sttw service uninstall` stop the container too, and the daemon starts it
+again when it next runs with cleanup on. The speaches container is always left running.
 
 | Measured on an RTX 2050 / Core Ultra 7 165H | 20 words | 100 words | Memory |
 |---|---|---|---|

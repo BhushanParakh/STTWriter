@@ -164,8 +164,8 @@ def test_cancel_while_cleaning_discards():
 
 # ---------------------------------------------------------------- container
 class FakeDocker:
-    def __init__(self, image=""):
-        self.image, self.calls = image, []
+    def __init__(self, image="", running=True):
+        self.image, self.running, self.calls = image, running, []
 
     def __call__(self, argv, **kw):
         args = argv[1:]
@@ -173,7 +173,7 @@ class FakeDocker:
         if args[0] == "inspect":
             if not self.image:
                 return subprocess.CompletedProcess(argv, 1, "", "No such object")
-            ports = 'true {"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"8011"}]}'
+            ports = str(self.running).lower() + ' {"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"8011"}]}'
             return subprocess.CompletedProcess(argv, 0, self.image if ".Config.Image" in args[2] else ports, "")
         if args[0] == "rm":
             self.image = ""
@@ -201,3 +201,36 @@ def test_container_reused_or_replaced_on_device_switch():
     cd.start(8011, gpu=False, log=lambda m: None, run=fake)
     assert fake.ran("rm") and fake.ran("run")
     assert not fake.ran("pull")  # pinned image already present
+
+
+def test_stop_and_resume():
+    image, url = cd.spec(gpu=True).image, "http://localhost:8011"
+    up = FakeDocker(image)
+    assert cd.stop(run=up) and up.ran("stop")
+    assert not cd.resume(url, run=up)  # already running
+
+    down = FakeDocker(image, running=False)
+    assert not cd.stop(run=down)
+    assert not cd.resume("http://localhost:9000", run=down)  # someone else's server
+    assert not cd.resume("http://gpu-box:8011", run=down)
+    assert not down.ran("start")
+    assert cd.resume(url, run=down) and down.ran("start")
+
+    assert not cd.stop(run=FakeDocker()) and not cd.resume(url, run=FakeDocker())  # no container
+
+    def no_docker(argv, **kw):
+        raise FileNotFoundError("docker")
+
+    assert not cd.stop(run=no_docker) and not cd.resume(url, run=no_docker)
+
+
+def test_quit_and_uninstall_stop_the_container(monkeypatch):
+    from sttw import cli, ipc, service
+
+    stopped = []
+    monkeypatch.setattr(cd, "stop", lambda: stopped.append(1) or True)
+    monkeypatch.setattr(service, "uninstall", lambda: None)
+    monkeypatch.setattr(ipc, "send", lambda cmd: {"ok": True})
+    assert cli.main(["quit"]) == 0 and len(stopped) == 1
+    assert cli.main(["service", "uninstall"]) == 0 and len(stopped) == 2
+    assert cli.main(["stop"]) == 0 and len(stopped) == 2  # ends a dictation, not the app

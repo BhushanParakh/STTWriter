@@ -52,7 +52,7 @@ def run(verbose: bool = False) -> int:
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import QApplication
 
-    from sttw import engines
+    from sttw import cleanup_docker, engines
     from sttw.audio.sources import create_source
     from sttw.audio.vad import create_vad
     from sttw.cleanup import Cleaner
@@ -163,6 +163,8 @@ def run(verbose: bool = False) -> int:
 
             def load() -> None:
                 try:
+                    if cleanup_docker.resume(cleaner.url):  # `sttw quit` stops it
+                        log.info("started the cleanup container")
                     cleaner.load()
                     log.info("transcript cleanup ready (%s)", cleaner.model)
                 except Exception as exc:
