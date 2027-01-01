@@ -310,29 +310,33 @@ def cmd_transcribe(args) -> int:
                         return
                     cb(audio[i:i + step])
                     time.sleep(step / 16000)
-                done_playing.set()
+                finished.set()
 
             threading.Thread(target=pump, daemon=True).start()
 
         def stop(self):
             stop.set()
 
-    stop, done_playing = threading.Event(), threading.Event()
+    stop, finished = threading.Event(), threading.Event()
     ready = threading.Event()
     ready.set()
     result: list[str] = []
+    errors: list[str] = []
     session = DictationSession(
         engine, ready, FileSource(),
         create_vad(cfg["audio"]["energy_threshold"]),
         SessionOptions(auto_stop=False, partial_interval=e["partial_interval"],
                        segment_pause=e["segment_pause"], max_segment=e["max_segment"]),
         SessionCallbacks(on_partial=lambda t: print(f"  … {t}", file=sys.stderr),
-                         on_final=result.append, on_error=lambda m: print(f"error: {m}", file=sys.stderr)),
+                         on_final=result.append, on_error=errors.append, on_done=finished.set),
     )
     session.start()
-    done_playing.wait()
+    # A failed session can stop playback before it reaches EOF. Wake on either event.
+    finished.wait()
     session.stop()
     session.join()
+    if errors:
+        return _err(errors[0])
     print(result[0] if result else "")
     return 0
 
